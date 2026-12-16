@@ -4,6 +4,40 @@ A Python microservice for preprocessing scanned document images before Optical C
 
 It exposes a REST API that corrects document rotation and uneven illumination, and produces a grayscale JPEG image.
 
+![A tilted photo of a page before and after normalization](docs/before_after.jpg)
+
+The goal is not the picture itself but what an OCR engine can read from it. Tesseract on these two images:
+
+| Before | After (first lines, unedited) |
+|---|---|
+| *No words detected.* | `controle module projet total agent video`<br>`\| rapport quantite video token montant service`<br>`serveur service module regle code commande`<br>`agent methode regle total token date`<br>`adresse garantie image client controle adresse`<br>`q i commande rapport facture token etape juge` |
+
+This is a successful synthetic example: all of the page's words are found on the output, with some stray characters. The service does not run OCR itself, and the page is straightened but not cropped. See [OCR Evaluation](#ocr-evaluation) for all cases, including failures.
+
+## Try It
+
+### On one photo
+
+With Python 3.14 and [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/jihed01/doc-image-normalizer.git
+cd doc-image-normalizer
+uv sync --extra dev
+uv run python scripts/try_photo.py path/to/photo.jpg
+```
+
+The result is saved in `samples/results/`. If Tesseract is installed, the text read before and after normalization is saved there too. JPEG and PNG only.
+
+### Through the API
+
+With the service running (see [Installation](#installation)), send a photo and decode the Base64 response into an image (on Windows PowerShell, type `curl.exe` instead of `curl`):
+
+```bash
+curl -o response.json -F "file=@photo.jpg;type=image/jpeg" http://127.0.0.1:8000/v1/normalize
+python -c "import base64, json; open('normalized.jpg', 'wb').write(base64.b64decode(json.load(open('response.json'))['image_base64']))"
+```
+
 ## Features
 
 - **Document deskewing:** estimates skew from coherent near-horizontal Hough segments and uses an expanded white canvas bounded to 12,000 pixels per side and 40 megapixels.
