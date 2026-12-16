@@ -30,6 +30,8 @@ _MIN_INLIER_LENGTH_FRACTION = 0.6
 _MIN_TRACK_SEPARATION_PIXELS = 10.0
 _MIN_TRACK_SEPARATION_FRACTION = 0.02
 _MIN_ROTATION_DEGREES = 0.1
+# Angles do not depend on scale, so large pages are analyzed downscaled.
+_ANALYSIS_LONG_SIDE = 1600
 
 
 class OutputImageLimitError(ValueError):
@@ -125,6 +127,9 @@ def estimate_skew(image: np.ndarray) -> SkewEstimate:
     calibration.
     """
     gray = _to_grayscale(image)
+    scale = _ANALYSIS_LONG_SIDE / max(gray.shape)
+    if scale < 1.0:
+        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
     edges = cv2.Canny(blurred, _CANNY_LOW_THRESHOLD, _CANNY_HIGH_THRESHOLD)
 

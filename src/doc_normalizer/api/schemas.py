@@ -17,5 +17,8 @@ class NormalizationResponse(BaseModel):
     )
     image_base64: str = Field(
         ...,
-        description="Deskewed, shadow-corrected grayscale PNG encoded in Base64.",
+        description=(
+            "Deskewed, shadow-corrected grayscale JPEG encoded in Base64. "
+            "The long side is at most 3000 pixels."
+        ),
     )

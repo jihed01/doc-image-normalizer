@@ -3,6 +3,7 @@ import logging
 import time
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -40,6 +41,9 @@ app.add_middleware(
 
 logger = logging.getLogger(__name__)
 
+_MAX_RESPONSE_LONG_SIDE = 3000
+_RESPONSE_JPEG_QUALITY = 90
+
 
 @app.exception_handler(Exception)
 async def unexpected_exception_handler(
@@ -73,6 +77,16 @@ class _ImageEncodingError(Exception):
     """Raised when OpenCV cannot encode the normalized raster."""
 
 
+def _limit_long_side(image: np.ndarray) -> np.ndarray:
+    """Downscale oversized results to keep responses small."""
+    scale = _MAX_RESPONSE_LONG_SIDE / max(image.shape[:2])
+    if scale >= 1.0:
+        return image
+    return np.asarray(
+        cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    )
+
+
 def _normalize_uploaded_image(
     contents: bytes,
     content_type: str | None,
@@ -85,9 +99,11 @@ def _normalize_uploaded_image(
         image = rotate_expanded(image, coarse_skew)
     corrected_image, fine_skew = deskew_image(image)
     angle = coarse_skew + fine_skew
-    final_image = remove_shadows(corrected_image)
+    final_image = _limit_long_side(remove_shadows(corrected_image))
 
-    success, buffer = cv2.imencode(".png", final_image)
+    success, buffer = cv2.imencode(
+        ".jpg", final_image, [cv2.IMWRITE_JPEG_QUALITY, _RESPONSE_JPEG_QUALITY]
+    )
     if not success:
         raise _ImageEncodingError("Failed to encode the normalized image.")
 

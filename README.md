@@ -2,7 +2,7 @@
 
 A Python microservice for preprocessing scanned document images before Optical Character Recognition (OCR).
 
-It exposes a REST API that corrects document rotation and uneven illumination, and produces a grayscale PNG image.
+It exposes a REST API that corrects document rotation and uneven illumination, and produces a grayscale JPEG image.
 
 ## Features
 
@@ -38,7 +38,7 @@ The normalization endpoint applies the following steps:
 6. Correct large rotations (15 to 85 degrees), then fine skew (up to 15 degrees).
 7. Check the expanded deskew raster against the 12,000-pixel side and 40-megapixel output limits before allocation.
 8. Correct shadows and uneven illumination.
-9. Encode the resulting image as PNG and return it as Base64.
+9. Limit the long side to 3,000 px, encode as JPEG (quality 90) and return it as Base64.
 
 CPU-bound decode and normalization run in a worker thread so they do not synchronously block the ASGI event loop. `DOC_NORMALIZER_MAX_CONCURRENT_REQUESTS` configures the admission limit per process and defaults to `1`; values must be positive integers. A saturated process rejects new normalization requests with HTTP 503 and `Retry-After: 1`. With multiple server workers, this limit applies independently to each worker, not globally.
 

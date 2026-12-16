@@ -2,6 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
+from doc_normalizer.api.main import _limit_long_side
 from doc_normalizer.core.deskew import rotate_expanded
 from doc_normalizer.core.illumination import remove_shadows
 from doc_normalizer.core.orientation import estimate_coarse_skew
@@ -59,3 +60,8 @@ def test_remove_shadows_handles_tiny_and_rejects_bad_input() -> None:
     assert remove_shadows(np.full((2, 2, 3), 255, np.uint8)).shape == (2, 2)
     with pytest.raises(ValueError):
         remove_shadows(np.zeros((10, 10), np.float32))
+
+
+def test_response_long_side_is_limited() -> None:
+    assert _limit_long_side(np.zeros((6000, 3000), np.uint8)).shape == (3000, 1500)
+    assert _limit_long_side(np.zeros((800, 600), np.uint8)).shape == (800, 600)
