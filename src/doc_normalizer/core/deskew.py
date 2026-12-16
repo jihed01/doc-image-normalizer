@@ -32,6 +32,8 @@ _MIN_TRACK_SEPARATION_FRACTION = 0.02
 _MIN_ROTATION_DEGREES = 0.1
 # Angles do not depend on scale, so large pages are analyzed downscaled.
 _ANALYSIS_LONG_SIDE = 1600
+# Share of each side ignored on a second attempt, to drop background objects.
+_BACKGROUND_MARGIN = 0.15
 
 
 class OutputImageLimitError(ValueError):
@@ -111,6 +113,25 @@ def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
 
 
 def estimate_skew(image: np.ndarray) -> SkewEstimate:
+    """Estimate skew, retrying on the central region when the frame is unclear.
+
+    Keyboards, tablecloths or table edges around a photographed page can break
+    the angular consensus. The full-frame result is kept unless only the central
+    region is reliable.
+    """
+    estimate = _estimate_region_skew(image)
+    if estimate.is_reliable:
+        return estimate
+    height, width = image.shape[:2]
+    top, left = int(height * _BACKGROUND_MARGIN), int(width * _BACKGROUND_MARGIN)
+    center = image[top : height - top, left : width - left]
+    if min(center.shape[:2]) < 2:
+        return estimate
+    central = _estimate_region_skew(center)
+    return central if central.is_reliable else estimate
+
+
+def _estimate_region_skew(image: np.ndarray) -> SkewEstimate:
     """Estimate source skew from coherent near-horizontal Hough segments.
 
     Assumptions and limits:
