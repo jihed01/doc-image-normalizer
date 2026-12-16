@@ -38,3 +38,6 @@ data/synthetic_corpus/
 # Temporary dataset generation
 data/.synthetic-build-*/
 /data/external/funsd/
+
+# Personal test photos
+samples/
