@@ -316,3 +316,28 @@ def test_normalize_rejects_extra_form_fields() -> None:
 
         assert response.status_code == 500
         assert "Internal processing failure" not in response.text
+
+
+@pytest.mark.parametrize(("height", "width"), [(1, 1), (1, 100), (100, 1)])
+@pytest.mark.parametrize(
+    ("extension", "media_type"),
+    [(".png", "image/png"), (".jpg", "image/jpeg")],
+)
+def test_normalize_rejects_images_too_small_to_process(
+    height: int,
+    width: int,
+    extension: str,
+    media_type: str,
+) -> None:
+    success, buffer = cv2.imencode(
+        extension, np.full((height, width, 3), 255, dtype=np.uint8)
+    )
+    assert success
+
+    response = TestClient(app).post(
+        "/v1/normalize",
+        files={"file": ("tiny" + extension, buffer.tobytes(), media_type)},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "image_dimensions_too_small"

@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from doc_normalizer.api.main import _limit_long_side
-from doc_normalizer.core.deskew import rotate_expanded
+from doc_normalizer.core.deskew import estimate_skew, rotate_expanded
 from doc_normalizer.core.illumination import remove_shadows
 from doc_normalizer.core.orientation import estimate_coarse_skew
 
@@ -65,3 +65,18 @@ def test_remove_shadows_handles_tiny_and_rejects_bad_input() -> None:
 def test_response_long_side_is_limited() -> None:
     assert _limit_long_side(np.zeros((6000, 3000), np.uint8)).shape == (3000, 1500)
     assert _limit_long_side(np.zeros((800, 600), np.uint8)).shape == (800, 600)
+
+
+def test_deskew_ignores_background_clutter_around_the_page() -> None:
+    page = rotate_expanded(_text_page(), 8.0)
+    height, width = page.shape
+    frame = np.full((int(height / 0.72), int(width / 0.72)), 255, np.uint8)
+    top, left = (frame.shape[0] - height) // 2, (frame.shape[1] - width) // 2
+    frame[top : top + height, left : left + width] = page
+    for row in range(10, top - 10, 12):
+        cv2.line(frame, (0, row), (frame.shape[1], row), 0, 3)
+
+    estimate = estimate_skew(frame)
+
+    assert estimate.is_reliable
+    assert estimate.angle_degrees == pytest.approx(-8.0, abs=0.5)

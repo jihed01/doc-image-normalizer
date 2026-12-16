@@ -20,6 +20,7 @@ from doc_normalizer.config import (
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _JPEG_SIGNATURE = b"\xff\xd8\xff"
+_MIN_IMAGE_DIMENSION = 2
 _JPEG_SOF_MARKERS = {
     0xC0,
     0xC1,
@@ -291,6 +292,12 @@ def inspect_image(contents: bytes, declared_content_type: str | None) -> ImageIn
             f"Image area must not exceed {MAX_IMAGE_PIXELS} pixels.",
         )
 
+    if min(width, height) < _MIN_IMAGE_DIMENSION:
+        raise IngestionError(
+            400,
+            "image_dimensions_too_small",
+            f"Image sides must be at least {_MIN_IMAGE_DIMENSION} pixels.",
+        )
     return ImageInfo(
         format=actual_format,
         width=width,

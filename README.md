@@ -10,7 +10,7 @@ It exposes a REST API that corrects document rotation and uneven illumination, a
 - **Large-rotation correction:** estimates skew between 15 and 85 degrees from the alignment of character-sized components. It cannot detect upside-down pages, and leaves near-90-degree pages unchanged.
 - **Shadow correction:** divides the page by its estimated background and keeps grayscale detail.
 - **REST API:** accepts image uploads and returns processing metadata and the normalized image encoded in Base64.
-- **Input validation and admission control:** accepts JPEG and PNG only, verifies the actual image signature against the declared MIME type, limits each file to 10 MiB and the complete multipart request to 11 MiB, rejects images over 8,000 pixels per side or 20 megapixels before raster decoding, and defaults to one active normalization per process before multipart parsing.
+- **Input validation and admission control:** accepts JPEG and PNG only, verifies the actual image signature against the declared MIME type, limits each file to 10 MiB and the complete multipart request to 11 MiB, rejects images with a side under 2 pixels, over 8,000 pixels per side or over 20 megapixels before raster decoding, and defaults to one active normalization per process before multipart parsing.
 - **Containerized runtime:** uses a multi-stage Docker build and runs the service as a non-root user.
 - **Automated quality checks:** runs linting, formatting validation, strict type checking, tests, coverage collection, and a Docker build check in GitHub Actions.
 
@@ -44,9 +44,34 @@ CPU-bound decode and normalization run in a worker thread so they do not synchro
 
 The request-body, file, input-image, output-image, and concurrency limits are initial operational safeguards, not benchmark-derived production capacity guarantees. The request-body middleware counts streamed chunks without buffering the full request; an upstream proxy/server body limit remains recommended as defense in depth. Measurements on the included samples and sandbox are exploratory only and do not establish production capacity.
 
-The deskew estimator processes the input resolution and searches for skew angles within +/-15 degrees. It rotates only when multiple distinct horizontal tracks have sufficiently long, mutually consistent supporting segments; this deterministic reliability rule is a heuristic, not a probability. Rotation uses an expanded white canvas to avoid clipping the input at the original image bounds. No representative production latency benchmark or real-world accuracy evaluation has been established.
+The deskew estimator analyzes a copy downscaled to 1,600 pixels on the long side and searches for skew angles within +/-15 degrees. It rotates only when multiple distinct horizontal tracks have sufficiently long, mutually consistent supporting segments; this deterministic reliability rule is a heuristic, not a probability. Rotation uses an expanded white canvas to avoid clipping the input at the original image bounds. No representative production latency benchmark or real-world accuracy evaluation has been established.
 
-The preprocessing pipeline is designed to prepare document images for downstream OCR. OCR itself is not performed by this service, and OCR accuracy improvements have not been quantified.
+The preprocessing pipeline is designed to prepare document images for downstream OCR. OCR itself is not performed by this service. OCR impact has only been measured on synthetic photos (see below).
+
+## OCR Evaluation
+
+[`scripts/benchmark/evaluate_ocr.py`](scripts/benchmark/evaluate_ocr.py) renders 36 synthetic photos (rotations from -60 to 75 degrees, with and without perspective, uneven lighting, striped tablecloth and keyboard backgrounds) and compares Tesseract word recall on the raw photo and on the API output.
+
+| Background | Perspective | Raw photo | Normalized | Cases at 80% or more |
+|---|---|---|---|---|
+| Keyboard | none | 29.8% | 100.0% | 9/9 |
+| Keyboard | 0.08 | 29.7% | 88.9% | 8/9 |
+| Striped tablecloth | none | 30.0% | 77.8% | 7/9 |
+| Striped tablecloth | 0.08 | 28.5% | 47.6% | 4/9 |
+| **All 36 cases** | | **29.5%** | **78.6%** | **28/36** |
+
+Known failure causes, visible in these results:
+
+- The service does not detect or crop the page. A strongly patterned background can stop the OCR engine from reading a page that was correctly straightened.
+- A strongly patterned background combined with perspective can prevent the rotation from being detected.
+
+These figures measure synthetic pages with large, sharp text. They do not estimate real-world accuracy.
+
+```bash
+uv run python scripts/benchmark/evaluate_ocr.py
+```
+
+It requires Tesseract with the French language data.
 
 ## Requirements
 
