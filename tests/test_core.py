@@ -2,8 +2,18 @@ import cv2
 import numpy as np
 import pytest
 
+from doc_normalizer.config import (
+    MAX_OUTPUT_IMAGE_DIMENSION,
+    MAX_OUTPUT_IMAGE_PIXELS,
+)
 from doc_normalizer.core.denoise import denoise_and_binarize
-from doc_normalizer.core.deskew import deskew_image
+from doc_normalizer.core.deskew import (
+    OutputImageLimitError,
+    deskew_image,
+    estimate_skew,
+    estimate_skew_angle,
+    expanded_canvas_size,
+)
 
 # ==================================================================================
 #  DESKEWING
@@ -24,11 +34,31 @@ def test_deskew_image_accuracy(
     # Verify that the detected angle is within 0.5 degrees of the expected angle.
     assert abs(detected_angle - expected_angle) < 0.5
 
-    # Verify that the corrected image preserves the original dimensions.
-    assert corrected_image.shape == image.shape
+    # The expanded canvas must preserve the source content instead of cropping it.
+    assert corrected_image.shape[0] > image.shape[0]
+    assert corrected_image.shape[1] > image.shape[1]
+    assert np.all(corrected_image[0, 0] == 255)
 
     # Verify that the corrected image differs from the input image.
     assert not np.array_equal(corrected_image, image)
+    source_ink = np.count_nonzero(image[:, :, 0] < 128)
+    corrected_ink = np.count_nonzero(corrected_image[:, :, 0] < 128)
+    assert corrected_ink >= source_ink * 0.9
+
+
+def test_estimate_skew_reports_angle_and_heuristic_reliability(
+    synthetic_skewed_image: tuple[np.ndarray, float],
+) -> None:
+    image, expected_angle = synthetic_skewed_image
+
+    estimate = estimate_skew(image)
+
+    assert estimate.is_reliable
+    assert estimate.angle_degrees == pytest.approx(expected_angle, abs=0.5)
+    assert estimate.supporting_segments >= 2
+    assert estimate.angular_deviation_degrees is not None
+    assert estimate.angular_deviation_degrees <= 1.5
+    assert estimate_skew_angle(image) == pytest.approx(expected_angle, abs=0.5)
 
 
 # Test that the deskewing algorithm reduces the image's geometric skew.
@@ -105,12 +135,73 @@ def test_deskew_image_blank() -> None:
     image = np.full((400, 400, 3), 255, dtype=np.uint8)
 
     corrected_image, detected_angle = deskew_image(image)
+    estimate = estimate_skew(image)
 
     # Verify that no skew is detected.
     assert detected_angle == 0.0
+    assert not estimate.is_reliable
+    assert estimate.angle_degrees == 0.0
+    assert estimate.supporting_segments == 0
 
     # Verify that the output matches the input.
     assert np.array_equal(corrected_image, image)
+
+
+def test_estimate_skew_uses_horizontal_table_lines() -> None:
+    image = np.full((400, 400), 255, dtype=np.uint8)
+    for x in (60, 160, 260, 340):
+        cv2.line(image, (x, 50), (x, 350), 0, 2)
+    for y in (50, 110, 170, 230, 290, 350):
+        cv2.line(image, (60, y), (340, y), 0, 2)
+    rotation = cv2.getRotationMatrix2D((200, 200), -4.0, 1.0)
+    skewed_table = cv2.warpAffine(image, rotation, (400, 400), borderValue=255)
+
+    estimate = estimate_skew(skewed_table)
+
+    assert estimate.is_reliable
+    assert estimate.angle_degrees == pytest.approx(-4.0, abs=0.5)
+
+
+def test_estimate_skew_rejects_image_without_horizontal_evidence() -> None:
+    image = np.full((400, 400), 255, dtype=np.uint8)
+    cv2.line(image, (200, 60), (200, 340), 0, 3)
+
+    estimate = estimate_skew(image)
+    corrected_image, detected_angle = deskew_image(image)
+
+    assert not estimate.is_reliable
+    assert estimate.angle_degrees == 0.0
+    assert detected_angle == 0.0
+    assert np.array_equal(corrected_image, image)
+
+
+def test_estimate_skew_rejects_single_isolated_horizontal_line() -> None:
+    image = np.full((400, 400), 255, dtype=np.uint8)
+    cv2.line(image, (40, 200), (360, 200), 0, 3)
+    rotation = cv2.getRotationMatrix2D((200, 200), 5.0, 1.0)
+    skewed_line = cv2.warpAffine(image, rotation, (400, 400), borderValue=255)
+
+    estimate = estimate_skew(skewed_line)
+    corrected_image, detected_angle = deskew_image(skewed_line)
+
+    assert not estimate.is_reliable
+    assert detected_angle == 0.0
+    assert np.array_equal(corrected_image, skewed_line)
+
+
+def test_expanded_canvas_size_respects_output_limits() -> None:
+    width, height = expanded_canvas_size(400, 300, 5.0)
+
+    assert width > 400
+    assert height > 300
+    assert width <= MAX_OUTPUT_IMAGE_DIMENSION
+    assert height <= MAX_OUTPUT_IMAGE_DIMENSION
+    assert width * height <= MAX_OUTPUT_IMAGE_PIXELS
+
+
+def test_expanded_canvas_size_rejects_excessive_output_before_allocation() -> None:
+    with pytest.raises(OutputImageLimitError):
+        expanded_canvas_size(20_000, 20_000, 45.0)
 
 
 # ==================================================================================
@@ -251,3 +342,78 @@ def test_denoise_and_binarize_reduces_noise() -> None:
 
     assert background_error_after < background_error_before
     assert text_retention > 0.8
+
+
+def test_denoise_preserves_text_near_image_edges() -> None:
+    """Do not erase legitimate text located near an image edge."""
+    image = np.full((200, 200), 255, dtype=np.uint8)
+
+    cv2.putText(
+        image,
+        "EDGE",
+        (2, 35),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        0,
+        2,
+    )
+
+    result = denoise_and_binarize(image)
+
+    original_text = image[:45, :] < 128
+    retained_text = result[:45, :] == 0
+
+    assert np.count_nonzero(original_text) > 0
+    assert np.mean(retained_text[original_text]) > 0.8
+
+
+def test_denoise_rejects_non_uint8_input() -> None:
+    image = np.zeros((100, 100), dtype=np.float32)
+
+    with pytest.raises(ValueError, match="uint8"):
+        denoise_and_binarize(image)
+
+
+def test_denoise_rejects_images_smaller_than_three_pixels() -> None:
+    image = np.zeros((2, 2), dtype=np.uint8)
+
+    with pytest.raises(ValueError, match="3x3"):
+        denoise_and_binarize(image)
+
+
+def test_denoise_preserves_binary_output() -> None:
+    image = np.full((200, 200), 255, dtype=np.uint8)
+
+    cv2.putText(
+        image,
+        "DOCUMENT",
+        (10, 110),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.2,
+        0,
+        2,
+    )
+
+    result = denoise_and_binarize(image)
+
+    assert result.dtype == np.uint8
+    assert result.ndim == 2
+    assert set(np.unique(result)).issubset({0, 255})
+
+
+def test_deskew_does_not_mutate_input() -> None:
+    image = np.full((200, 200, 3), 255, dtype=np.uint8)
+    original = image.copy()
+
+    deskew_image(image)
+
+    np.testing.assert_array_equal(image, original)
+
+
+def test_denoise_does_not_mutate_input() -> None:
+    image = np.full((200, 200, 3), 255, dtype=np.uint8)
+    original = image.copy()
+
+    denoise_and_binarize(image)
+
+    np.testing.assert_array_equal(image, original)

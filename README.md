@@ -1,119 +1,89 @@
 # Doc Image Normalizer
 
-Microservice for document image preprocessing before OCR.
+A Python microservice for preprocessing scanned document images before Optical Character Recognition (OCR).
 
-The goal of this project is to provide a reliable and reproducible image preprocessing pipeline for scanned documents, with a focus on improving downstream OCR quality.
+It exposes a REST API that corrects document rotation and uneven illumination, and produces a grayscale PNG image.
 
-## Current Scope
+## Features
 
-The project is currently in its initial setup phase.
-
-The first development iterations will focus on:
-
-* document image deskewing
-* adaptive binarization
-* image denoising
-* OCR-oriented preprocessing
-* API integration
-* automated testing
-* containerization and CI/CD
-
-The image processing pipeline will be implemented incrementally as the project evolves.
+- **Document deskewing:** estimates skew from coherent near-horizontal Hough segments and uses an expanded white canvas bounded to 12,000 pixels per side and 40 megapixels.
+- **Large-rotation correction:** estimates skew between 15 and 85 degrees from the alignment of character-sized components. It cannot detect upside-down pages, and leaves near-90-degree pages unchanged.
+- **Shadow correction:** divides the page by its estimated background and keeps grayscale detail.
+- **REST API:** accepts image uploads and returns processing metadata and the normalized image encoded in Base64.
+- **Input validation and admission control:** accepts JPEG and PNG only, verifies the actual image signature against the declared MIME type, limits each file to 10 MiB and the complete multipart request to 11 MiB, rejects images over 8,000 pixels per side or 20 megapixels before raster decoding, and defaults to one active normalization per process before multipart parsing.
+- **Containerized runtime:** uses a multi-stage Docker build and runs the service as a non-root user.
+- **Automated quality checks:** runs linting, formatting validation, strict type checking, tests, coverage collection, and a Docker build check in GitHub Actions.
 
 ## Technology Stack
 
-* Python 3.14
-* OpenCV
-* NumPy
-* FastAPI
-* Uvicorn
-* Pydantic
-* Pytest
-* Ruff
-* Black
-* Mypy
-* Docker
-* GitHub Actions
-* uv
+- Python 3.14
+- FastAPI and Uvicorn
+- OpenCV and NumPy
+- Pydantic
+- pytest and pytest-cov
+- Ruff and Mypy
+- uv
+- Docker
+- GitHub Actions
 
-## Development Environment
+## Processing Pipeline
 
-The project uses `uv` for Python dependency and environment management.
+The normalization endpoint applies the following steps:
 
-Install the project dependencies with:
+1. Reject a declared request body over 11 MiB with HTTP 413; otherwise acquire a normalization slot before multipart parsing, or return HTTP 503 with `Retry-After` when all slots are occupied.
+2. Count streamed request bytes against the 11 MiB cap, then enforce the 10 MiB file limit and validate the declared MIME type.
+3. Inspect the JPEG/PNG signature and dimensions; reject format mismatches and dimensions over the configured limits.
+4. Decode the validated image without implicit orientation changes.
+5. Apply valid JPEG EXIF orientation (values 1–8); missing or invalid orientation metadata leaves the decoded raster unchanged.
+6. Correct large rotations (15 to 85 degrees), then fine skew (up to 15 degrees).
+7. Check the expanded deskew raster against the 12,000-pixel side and 40-megapixel output limits before allocation.
+8. Correct shadows and uneven illumination.
+9. Encode the resulting image as PNG and return it as Base64.
+
+CPU-bound decode and normalization run in a worker thread so they do not synchronously block the ASGI event loop. `DOC_NORMALIZER_MAX_CONCURRENT_REQUESTS` configures the admission limit per process and defaults to `1`; values must be positive integers. A saturated process rejects new normalization requests with HTTP 503 and `Retry-After: 1`. With multiple server workers, this limit applies independently to each worker, not globally.
+
+The request-body, file, input-image, output-image, and concurrency limits are initial operational safeguards, not benchmark-derived production capacity guarantees. The request-body middleware counts streamed chunks without buffering the full request; an upstream proxy/server body limit remains recommended as defense in depth. Measurements on the included samples and sandbox are exploratory only and do not establish production capacity.
+
+The deskew estimator processes the input resolution and searches for skew angles within +/-15 degrees. It rotates only when multiple distinct horizontal tracks have sufficiently long, mutually consistent supporting segments; this deterministic reliability rule is a heuristic, not a probability. Rotation uses an expanded white canvas to avoid clipping the input at the original image bounds. No representative production latency benchmark or real-world accuracy evaluation has been established.
+
+The preprocessing pipeline is designed to prepare document images for downstream OCR. OCR itself is not performed by this service, and OCR accuracy improvements have not been quantified.
+
+## Requirements
+
+For local development:
+
+- Python 3.14
+- [uv](https://docs.astral.sh/uv/)
+- Docker, if you want to run the containerized version
+
+## Installation
+
+Clone the repository and enter the project directory:
 
 ```bash
+git clone https://github.com/jihed01/doc-image-normalizer.git
+cd doc-image-normalizer
 uv sync --extra dev
+uv run uvicorn doc_normalizer.api.main:app
 ```
 
-Run the test suite:
+The interactive API documentation is then available at `http://127.0.0.1:8000/docs`.
+
+With Docker:
 
 ```bash
-uv run pytest
+docker build -t doc-image-normalizer .
+docker run --rm -p 8000:8000 doc-image-normalizer
 ```
-
-Run Ruff:
-
-```bash
-uv run ruff check .
-```
-
-Check code formatting with Black:
-
-```bash
-uv run black --check .
-```
-
-Run Mypy:
-
-```bash
-uv run mypy src tests
-```
-
-## Docker
-
-Build the Docker image:
-
-```bash
-docker build -f docker/Dockerfile -t doc-image-normalizer .
-```
-
-Run the container:
-
-```bash
-docker run --rm doc-image-normalizer
-```
-
-The current container command is only a temporary smoke test. The application runtime will be added in a later development iteration.
-
-## Project Status
-
-The project is currently in the initial scaffolding and development phase.
-
-Implemented so far:
-
-* Python project configuration
-* dependency management with uv
-* test configuration with Pytest
-* code quality checks with Ruff, Black and Mypy
-* Docker configuration
-* GitHub Actions CI
-* initial project structure
-
-The image processing algorithms and production API will be developed incrementally in subsequent tasks.
 
 ## Quality Checks
 
-Before submitting changes, the following checks should pass:
-
 ```bash
 uv run pytest
 uv run ruff check .
-uv run black --check .
-uv run mypy src tests
+uv run ruff format --check .
+uv run mypy --strict src/
 ```
-
-GitHub Actions runs the automated test suite on pushed branches and pull requests.
 
 ## License
 

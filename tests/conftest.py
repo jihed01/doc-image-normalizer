@@ -3,10 +3,10 @@ import numpy as np
 import pytest
 
 
-@pytest.fixture
-def synthetic_skewed_image() -> tuple[np.ndarray, float]:
-    """Generate a synthetic image with a rectangle rotated by a known angle."""
-    expected_angle = 5.0
+@pytest.fixture(params=(5.0, -5.0))
+def synthetic_skewed_image(request: pytest.FixtureRequest) -> tuple[np.ndarray, float]:
+    """Generate a rectangle with known positive and negative source skew."""
+    expected_angle = float(request.param)
 
     # Create a white 400x400 image.
     image = np.full((400, 400, 3), 255, dtype=np.uint8)

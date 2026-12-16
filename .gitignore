@@ -26,3 +26,15 @@ Thumbs.db
 
 # Environment variables
 .env
+.env.*
+!.env.example
+# Generated datasets
+data/synthetic_corpus/
+.corpus-build/
+
+# Dataset temporary build directories
+.corpus-build-*/
+
+# Temporary dataset generation
+data/.synthetic-build-*/
+/data/external/funsd/
